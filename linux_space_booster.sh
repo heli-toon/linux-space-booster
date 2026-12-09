@@ -248,6 +248,88 @@ is_critical_path() {
     return 1
 }
 
+# Home directories stay protected except for the specific user-cache and
+# temporary-file targets supported by the cleanup routines.
+is_allowed_user_cleanup_target() {
+    local path="$1"
+    local operation="$2"
+    shift 2
+
+    case "$operation" in
+        dir_contents)
+            case "$path" in
+                /home/*/.cache/mozilla/firefox/*/cache2|\
+                /home/*/.cache/google-chrome/*/Cache|\
+                /home/*/.cache/google-chrome/*/CachedData|\
+                /home/*/.cache/google-chrome/*/Code\ Cache|\
+                /home/*/.cache/chromium/*/Cache|\
+                /home/*/.cache/chromium/*/CachedData|\
+                /home/*/.cache/chromium/*/Code\ Cache|\
+                /home/*/.cache/thumbnails|\
+                /home/*/.cache/pip|\
+                /home/*/.cache/yarn|\
+                /home/*/.cache/npm|\
+                /home/*/.cache/go-build|\
+                /home/*/.cache/composer|\
+                /home/*/tmp|/home/*/.tmp|\
+                /root/.cache/mozilla/firefox/*/cache2|\
+                /root/.cache/google-chrome/*/Cache|\
+                /root/.cache/google-chrome/*/CachedData|\
+                /root/.cache/google-chrome/*/Code\ Cache|\
+                /root/.cache/chromium/*/Cache|\
+                /root/.cache/chromium/*/CachedData|\
+                /root/.cache/chromium/*/Code\ Cache|\
+                /root/.cache/thumbnails|\
+                /root/.cache/pip|/root/.cache/yarn|/root/.cache/npm|\
+                /root/.cache/go-build|/root/.cache/composer|\
+                /root/tmp|/root/.tmp)
+                    return 0
+                    ;;
+            esac
+            ;;
+        file)
+            case "$path" in
+                /home/*/Downloads/*.tmp|/home/*/Downloads/*.temp|\
+                /root/Downloads/*.tmp|/root/Downloads/*.temp)
+                    local parent="${path%/*}"
+                    [[ "$parent" == */Downloads ]]
+                    return
+                    ;;
+            esac
+            ;;
+        find_delete)
+            case "$path" in
+                /home/*/.local/share|/root/.local/share)
+                    [[ $# -eq 4 && "$1" == "-name" && "$2" == "*.log" &&
+                        "$3" == "-mtime" && "$4" == "+30" ]]
+                    return
+                    ;;
+            esac
+            ;;
+    esac
+
+    return 1
+}
+
+# Apply the home-directory exception only to the exact operation-specific
+# targets above; every other path under /home or /root remains protected.
+is_path_protected_for_cleanup() {
+    local path="$1"
+    local operation="$2"
+    shift 2
+
+    if ! is_critical_path "$path"; then
+        return 1
+    fi
+
+    if [[ "$path" == /home/* || "$path" == /root/* ]] &&
+        is_allowed_user_cleanup_target "$path" "$operation" "$@"; then
+        return 1
+    fi
+
+    return 0
+}
+
 # Delete a single file safely
 safe_remove_file() {
     local file="$1"
@@ -264,7 +346,7 @@ safe_remove_file() {
     canonical=$(readlink -f "$file" 2>/dev/null) || canonical="$file"
 
     # Reject critical paths
-    if is_critical_path "$canonical"; then
+    if is_path_protected_for_cleanup "$canonical" file; then
         log_message "WARNING" "Blocked critical path removal: $canonical"
         return 0
     fi
@@ -313,7 +395,7 @@ safe_remove_dir_contents() {
     canonical=$(readlink -f "$dir" 2>/dev/null) || canonical="$dir"
 
     # Reject critical paths
-    if is_critical_path "$canonical"; then
+    if is_path_protected_for_cleanup "$canonical" dir_contents; then
         log_message "WARNING" "Blocked critical path content removal: $canonical"
         return 0
     fi
@@ -380,7 +462,7 @@ safe_find_delete() {
     canonical=$(readlink -f "$base_dir" 2>/dev/null) || canonical="$base_dir"
 
     # Reject critical paths
-    if is_critical_path "$canonical"; then
+    if is_path_protected_for_cleanup "$canonical" find_delete "${find_args[@]}"; then
         log_message "WARNING" "Blocked critical path find-delete: $canonical"
         return 0
     fi

@@ -84,6 +84,36 @@ safe_remove_file "" "empty path" && { printf 'not ok - empty path must fail\n' >
 safe_remove_file /etc/hosts "protected path" || true
 assert_exists /etc/hosts "protected paths are never removed"
 
+# Home paths remain protected except for the exact cache and old-log targets
+# used by user cleanup.
+if is_path_protected_for_cleanup /home/testuser/.cache/pip dir_contents; then
+    printf 'not ok - user development caches are permitted cleanup targets\n' >&2
+    exit 1
+fi
+if is_path_protected_for_cleanup /home/testuser/.cache/thumbnails dir_contents; then
+    printf 'not ok - thumbnail cache is a permitted cleanup target\n' >&2
+    exit 1
+fi
+if is_path_protected_for_cleanup /home/testuser/.local/share find_delete \
+    -name '*.log' -mtime +30; then
+    printf 'not ok - old user logs are a permitted cleanup target\n' >&2
+    exit 1
+fi
+if ! is_path_protected_for_cleanup /home/testuser/Documents dir_contents; then
+    printf 'not ok - user documents must remain protected\n' >&2
+    exit 1
+fi
+if ! is_path_protected_for_cleanup /home/testuser dir_contents; then
+    printf 'not ok - home directory itself must remain protected\n' >&2
+    exit 1
+fi
+if ! is_path_protected_for_cleanup /home/testuser/.local/share find_delete \
+    -name '*' -mtime +30; then
+    printf 'not ok - broad user log deletion must remain protected\n' >&2
+    exit 1
+fi
+printf 'ok - home cleanup permits only the explicitly supported safe targets\n'
+
 mkdir -p "$TEST_DIR/matches"
 printf old > "$TEST_DIR/matches/old.log"
 safe_find_delete "$TEST_DIR/matches" "old logs" -name '*.log' -type f
