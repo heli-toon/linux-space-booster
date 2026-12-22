@@ -109,11 +109,8 @@ readonly CRITICAL_PATHS=(
 # =============================================================================
 
 LOG_FILE=""
-ERROR_LOG_FILE=""
-BACKUP_DIR=""
 DRY_RUN=false
 FORCE_MODE=false
-BACKUP_ENABLED=false
 TOTAL_FREED=0
 MODULES_FAILED=0
 START_TIME=$(date +%s)
@@ -126,7 +123,6 @@ OS_ID=""
 OS_VERSION_ID=""
 INIT_SYSTEM=""
 PACKAGE_MANAGER=""
-AVAILABLE_TOOLS=()
 
 # =============================================================================
 # Terminal capabilities
@@ -168,18 +164,12 @@ setup_log_files() {
     if [[ "$user_only_mode" == "true" ]]; then
         if [[ -w "$HOME" ]]; then
             LOG_FILE="$HOME/.cache/linux-space-booster-$timestamp.log"
-            ERROR_LOG_FILE="$HOME/.cache/linux-space-booster-errors-$timestamp.log"
-            BACKUP_DIR="$HOME/.cache/linux-space-booster-backup-$timestamp"
             mkdir -p "$HOME/.cache" 2>/dev/null
         else
             LOG_FILE="/tmp/linux-space-booster-$timestamp.log"
-            ERROR_LOG_FILE="/tmp/linux-space-booster-errors-$timestamp.log"
-            BACKUP_DIR="/tmp/linux-space-booster-backup-$timestamp"
         fi
     else
         LOG_FILE="/var/log/system-cleanup-$timestamp.log"
-        ERROR_LOG_FILE="/var/log/system-cleanup-errors-$timestamp.log"
-        BACKUP_DIR="/var/backups/linux-space-booster-$timestamp"
     fi
 }
 
@@ -358,10 +348,6 @@ safe_remove_file() {
 
     # Dry run
     if [[ "$DRY_RUN" == true ]]; then
-        local size=0
-        if [[ -f "$file" ]]; then
-            size=$(stat -c%s "$file" 2>/dev/null || echo 0)
-        fi
         log_message "INFO" "[DRY RUN] Would remove: $file ($description)"
         return 0
     fi
@@ -565,17 +551,6 @@ check_command() {
     return 0
 }
 
-detect_distribution() {
-    local os_release_file="${OS_RELEASE_FILE:-/etc/os-release}"
-    if [[ -f "$os_release_file" ]]; then
-        # shellcheck source=/dev/null
-        . "$os_release_file"
-        echo "$ID"
-    else
-        echo "unknown"
-    fi
-}
-
 detect_os() {
     local os_release_file="${OS_RELEASE_FILE:-/etc/os-release}"
     OS_ID="unknown"
@@ -586,6 +561,11 @@ detect_os() {
         OS_ID="${ID:-unknown}"
         OS_VERSION_ID="${VERSION_ID:-}"
     fi
+    printf '%s\n' "$OS_ID"
+}
+
+detect_distribution() {
+    detect_os >/dev/null
     printf '%s\n' "$OS_ID"
 }
 
@@ -602,17 +582,6 @@ detect_init_system() {
         INIT_SYSTEM="unknown"
     fi
     printf '%s\n' "$INIT_SYSTEM"
-}
-
-detect_available_tools() {
-    AVAILABLE_TOOLS=()
-    local tool
-    for tool in df du find lsof apt apt-get dpkg dnf pacman apk journalctl systemctl flatpak snap; do
-        if command -v "$tool" >/dev/null 2>&1; then
-            AVAILABLE_TOOLS+=("$tool")
-        fi
-    done
-    printf '%s\n' "${AVAILABLE_TOOLS[@]}"
 }
 
 detect_package_manager() {
@@ -826,7 +795,6 @@ preflight_checks() {
 
     detect_os >/dev/null
     detect_init_system >/dev/null
-    detect_available_tools >/dev/null
     detect_package_manager >/dev/null
 
     # Check required commands — only require what this system actually needs
@@ -1286,7 +1254,6 @@ cleanup_system_logs() {
 
             if [[ $size_before -gt 0 ]]; then
                 if [[ "$DRY_RUN" != true ]]; then
-                    local file
                     for file in $pattern; do
                         if [[ -f "$file" ]]; then
                             safe_remove_file "$file" "Rotated log"
@@ -1697,8 +1664,6 @@ generate_report() {
     disk_icon=$(get_icon "DISK")
     local clock_icon
     clock_icon=$(get_icon "CLOCK")
-    local shield_icon
-    shield_icon=$(get_icon "SHIELD")
     local rocket_icon
     rocket_icon=$(get_icon "ROCKET")
     local log_icon="[LOG]"
@@ -1753,10 +1718,6 @@ generate_report() {
 
     echo -e "  ${clock_icon} ${BOLD}Time Taken:${NC}         ${CYAN}${time_display}${NC}"
     echo -e "  ${log_icon} ${BOLD}Log File:${NC}           ${BLUE}$LOG_FILE${NC}"
-
-    if [[ "$BACKUP_ENABLED" == true ]]; then
-        echo -e "  ${shield_icon} ${BOLD}Backup Created:${NC}      ${GREEN}Yes${NC} (${BACKUP_DIR})"
-    fi
 
     # Current disk status with visual bar
     echo
@@ -1839,16 +1800,8 @@ EOF
 show_menu() {
     detect_terminal_capabilities
 
-    local rocket_icon
-    rocket_icon=$(get_icon "ROCKET")
-    local disk_icon
-    disk_icon=$(get_icon "DISK")
-    local clean_icon
-    clean_icon=$(get_icon "CLEAN")
     local shield_icon
     shield_icon=$(get_icon "SHIELD")
-    local info_icon
-    info_icon=$(get_icon "INFO")
 
     local ascii_art
     ascii_art=$(cat <<'EOF'
@@ -1887,26 +1840,6 @@ EOF
         kernel=$(uname -r)
         local arch
         arch=$(uname -m)
-
-        # Get appropriate icons based on terminal capability
-        disk_icon=$(get_icon "DISK")
-        info_icon=$(get_icon "INFO")
-        local computer_icon="[PC]"
-        local clock_icon
-        clock_icon=$(get_icon "CLOCK")
-        local distro_icon="[OS]"
-
-        if [[ "$USE_EMOJI" == true ]]; then
-            computer_icon="🖥️ "
-            case "$distro" in
-                "KALI") distro_icon="🔒" ;;
-                "PARROT") distro_icon="🦜" ;;
-                "UBUNTU") distro_icon="🔶" ;;
-                "DEBIAN") distro_icon="🔴" ;;
-                "LINUXMINT"|"MINT") distro_icon="🍃" ;;
-                *) distro_icon="🐧" ;;
-            esac
-        fi
 
         # Show a useful system overview table
         echo -e "${WHITE}${BOLD}SYSTEM OVERVIEW${NC}"
@@ -2290,12 +2223,10 @@ cleanup_selected_user() {
     done
 
     # Clean temp files in Downloads
-    for temp_pattern in "$homedir/Downloads/"*.tmp "$homedir/Downloads/"*.temp; do
-        for temp_file in $temp_pattern; do
-            if [[ -f "$temp_file" ]]; then
-                safe_remove_file "$temp_file" "Temp download"
-            fi
-        done
+    for temp_file in "$homedir/Downloads/"*.tmp "$homedir/Downloads/"*.temp; do
+        if [[ -f "$temp_file" ]]; then
+            safe_remove_file "$temp_file" "Temp download"
+        fi
     done
 
     # Clean old log files
@@ -2383,10 +2314,7 @@ get_largest_directories() {
 }
 
 collect_module_analysis() {
-    local name
-    for name in "${MODULE_NAMES[@]}"; do
-        module_analyze "$name"
-    done
+    analyze_registered_modules
 }
 
 emit_analysis_json() {
@@ -2655,12 +2583,6 @@ parse_args() {
     fi
 }
 
-validate_args() {
-    # --force with help/version is harmless, don't error
-    # --dry-run with any mode is fine
-    :
-}
-
 run_preflight() {
     local needs_root=true
 
@@ -2686,7 +2608,6 @@ run_preflight() {
     if [[ "$MODE" != "help" ]]; then
         detect_os >/dev/null
         detect_init_system >/dev/null
-        detect_available_tools >/dev/null
         detect_package_manager >/dev/null
         if [[ "$MODE" == "analyze" && "$JSON_OUTPUT" == true ]]; then
             # JSON output must contain only the documented payload. Analysis
@@ -2771,7 +2692,6 @@ done
 
 main() {
     parse_args "$@"
-    validate_args
     run_preflight
     dispatch
 

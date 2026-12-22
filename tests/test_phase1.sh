@@ -55,7 +55,6 @@ assert_equals() {
 # shellcheck source=../linux_space_booster.sh
 source "$SCRIPT"
 LOG_FILE="$TEST_DIR/test.log"
-ERROR_LOG_FILE="$TEST_DIR/test-errors.log"
 
 parse_args --force --quick
 assert_equals "$MODE/$FORCE_MODE/$DRY_RUN" "quick/true/false" "parser accepts force before quick"
